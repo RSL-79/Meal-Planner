@@ -257,6 +257,44 @@ function stableCookingView(p,previous,now){
  }
  return {...p,items:ordered.map(numbered),pending:p.pending.map(numbered),available:p.available.map(numbered),next:next?numbered(next):null};
 }
+function followActualProgress(items,dishes,progress,pending,t,now){
+ // A recorded completion releases the next consecutive step. Use that fixed
+ // timestamp, never the moving wall clock, to avoid a perpetually sliding start.
+ const byDish=dishes.map((_,i)=>items.filter(x=>x.i===i).sort((a,b)=>a.j-b.j));
+ const activeElsewhere=i=>pending.some(x=>x.i!==i&&x.until>now);
+ for(let i=byDish.length-1;i>=0;i--){
+  const steps=byDish[i];if(!steps.length)continue;
+  let cursor=null,prev=null;
+  const before=dishes.flatMap((d,j)=>d.parentIndex===i&&d.linkTiming==="before"?[j]:[]);
+  if(before.length&&before.every(j=>byDish[j].length&&byDish[j].every(x=>x.status==="done"))){
+   const finishes=before.flatMap(j=>byDish[j].map(x=>progress[x.key]?.checkedAt)).filter(Number.isFinite);
+   if(finishes.length&&!activeElsewhere(i))cursor=Math.max(...finishes);
+  }
+  for(const x of steps){
+   const p=progress[x.key];
+   if(x.status==="done"){if(Number.isFinite(p?.checkedAt)){cursor=p.checkedAt;x.at=p.checkedAt;}else cursor=null;prev=x;continue;}
+   if(x.status==="waiting"){cursor=Number.isFinite(x.until)?Math.max(x.until,now):null;if(Number.isFinite(p?.startedAt))x.at=p.startedAt;prev=x;continue;}
+   if(cursor!==null){
+    // Other dishes may still need to finish before starting heat-dependent work.
+    const keepPlannedStart=activeElsewhere(i)&&prev?.phase==="prep"&&x.phase==="cook";
+    x.at=keepPlannedStart?Math.max(x.at,cursor):cursor;
+    x.spaced=false;delete x.conflictAt;
+   }
+   cursor=cursor!==null?x.at+x.slotMs:null;prev=x;
+  }
+ }
+ // Keep a parent's forecast behind a still-unfinished required component.
+ for(let i=byDish.length-1;i>=0;i--){
+  const parent=dishes[i].parentIndex;if(!Number.isInteger(parent)||parent<0||dishes[i].linkTiming!=="before")continue;
+  const child=byDish[i],open=child.filter(x=>x.status!=="done");
+  if(!open.length)continue;
+  const end=Math.max(...open.map(x=>x.status==="waiting"?Math.max(now,x.until||0):x.at+x.slotMs));
+  const parentOpen=byDish[parent].filter(x=>x.status==="open");
+  if(!parentOpen.length)continue;
+  const shift=Math.max(0,end-parentOpen[0].at);
+  if(shift)for(const x of parentOpen)x.at+=shift;
+ }
+}
 function combinedCore(){
  const PW=prepWaitCore(),SD=stepDurationCore();
  // Preparation can be pulled forward, but equipment heating and other
@@ -282,13 +320,13 @@ function combinedCore(){
   const live=anchors.length?anchors.reduce((a,b)=>b.end>a.end?b:a):null,delta=live?live.end-t.end:0;
   for(const x of items){x.plannedAt=x.at;if(x.status==="open")x.at+=delta;}
   for(const i of new Set(items.map(x=>x.i))){let earliest=-Infinity;for(const x of items.filter(y=>y.i===i).sort((a,b)=>a.j-b.j)){if(x.status==="waiting"){earliest=Math.max(earliest,x.until||0);continue;}if(x.status==="done"){earliest=Math.max(earliest,progress[x.key]?.checkedAt||-Infinity);continue;}if(x.at<earliest){x.at=earliest;x.spaced=true;}earliest=x.at+x.slotMs;}}
-  const pending=items.filter(x=>x.status==="waiting");spacingCore().apply(items,pending,now,gap);items.sort((a,b)=>a.at-b.at||a.i-b.i||a.j-b.j);const independentPrep=(x,child,i)=>x.phase==="prep"&&prepAheadSafe(x)&&/^(?:wash|rinse|trim|scrub|chop|dice|slice|peel|measure|gather|set out|assemble equipment)\b/i.test(x.text)&&!x.text.toLowerCase().includes(child.name.toLowerCase())&&!/\b(?:sauce|dough|batter|topping|filling|mixture|prepared|cooked|marinated|softened)\b/i.test(x.text)&&pending.some(y=>y.i===i&&y.phase==="prep"&&y.autoPrepWait&&y.until>now);const available=items.filter(x=>x.status==="open"&&!items.some(y=>y.i===x.i&&y.j<x.j&&y.status!=="done")&&!dishes.some((child,i)=>child.parentIndex===x.i&&(child.linkTiming==="before"||child.linkTiming==="finish"&&x.j===dishes[x.i].steps.length-1)&&items.some(y=>y.i===i&&y.status!=="done")&&!independentPrep(x,child,i)));const due=pending.filter(x=>x.until<=now).sort((a,b)=>a.until-b.until);const first=available[0]||null;
+  const pending=items.filter(x=>x.status==="waiting");followActualProgress(items,dishes,progress,pending,t,now);spacingCore().apply(items,pending,now,gap);items.sort((a,b)=>a.at-b.at||a.i-b.i||a.j-b.j);const independentPrep=(x,child,i)=>x.phase==="prep"&&prepAheadSafe(x)&&/^(?:wash|rinse|trim|scrub|chop|dice|slice|peel|measure|gather|set out|assemble equipment)\b/i.test(x.text)&&!x.text.toLowerCase().includes(child.name.toLowerCase())&&!/\b(?:sauce|dough|batter|topping|filling|mixture|prepared|cooked|marinated|softened)\b/i.test(x.text)&&pending.some(y=>y.i===i&&y.phase==="prep"&&y.autoPrepWait&&y.until>now);const available=items.filter(x=>x.status==="open"&&!items.some(y=>y.i===x.i&&y.j<x.j&&y.status!=="done")&&!dishes.some((child,i)=>child.parentIndex===x.i&&(child.linkTiming==="before"||child.linkTiming==="finish"&&x.j===dishes[x.i].steps.length-1)&&items.some(y=>y.i===i&&y.status!=="done")&&!independentPrep(x,child,i)));const due=pending.filter(x=>x.until<=now).sort((a,b)=>a.until-b.until);const first=available[0]||null;
   // Use spare time for prep, but never pull a heating or serving step forward.
   // Keep each dish's dependencies intact and give due cooking/check tasks priority.
   const deadline=Math.min(...pending.map(x=>x.until),...items.filter(x=>x.status==="open"&&x.phase!=="prep"&&x.at>now).map(x=>x.at),...available.filter(x=>!prepAheadSafe(x)).map(x=>x.at));
   const ahead=pending.length&&first&&first.at>now&&!due.length?available.find(x=>prepAheadSafe(x)&&now+x.estimate+gap*60000<=deadline):null;
   const upcomingCheck=spacingCore().chooseCheck(pending,first,now,gap);const next=due[0]||(ahead?{...ahead,prepAhead:true}:upcomingCheck?{...upcomingCheck,upcomingCheck:true}:first)||null;
-  return {items,pending,available,next,live,estimatedEnd:Math.max(live?live.end:t.end,...items.filter(x=>x.status==="open"&&x.spaced).map(x=>x.at+Math.max(0,t.end-x.plannedAt))),allDone:items.every(x=>x.status==="done")};
+  return {items,pending,available,next,live,estimatedEnd:Math.max(now,...items.filter(x=>x.status!=="done").map(x=>(x.status==="waiting"?Math.max(now,x.until||0):x.at+x.slotMs)+(dishes[x.i].hold||0)*60000)),allDone:items.every(x=>x.status==="done")};
  }
  function starts(p,dishes){return dishes.flatMap((d,i)=>{if(d.done||p.pending.some(x=>x.i===i))return [];const cooking=p.items.filter(x=>x.i===i&&x.phase==="cook");if(!cooking.length||cooking.some(x=>x.status!=="open"))return [];const first=cooking[0];return [{...first,name:d.name}];}).sort((a,b)=>a.at-b.at);}
  return {suggest,sequence,starts,dishTiming,prepTiming:(steps,prep,cook,rest,meta=null)=>{const m=meta||suggest(steps,prep,cook,rest);return {...PW.timing(prep,m),prep:durationPlan(steps,m,"prep",prep).total};}};
@@ -748,8 +786,8 @@ function holdingSummary(p){const c=cookSession,lines=c.dishes.flatMap((d,i)=>{if
  function combinedChange(i,j,k,v){const c=ensureCombined(),m=combinedDraft?.[i]?.[j];if(!m||c.progress[i+":"+j]||cookSession.dishes[i].done)return;try{if(k==="phase"&&["prep","cook","finish"].includes(v))m.phase=v;else if(k==="handsOff"){m.handsOff=!!v;if(!v)delete m.autoPrepWait;}else if(k==="wait"){const n=CO.minutes(v);if(n<1)throw Error("Enter at least one minute.");m.wait=n;}render();}catch(e){alert(e.message);render();}}
  function combinedConfirm(){try{const c=ensureCombined();if(!combinedDraft)return;CC.sequence(sessionPlan(cookSession,combinedDraft),effectiveCookDishes(cookSession,combinedDraft),combinedDraft,c.progress,cookNow(),cookSession.actionGap??2);c.settings=combinedDraft;c.timingEdited=true;combinedDraft=null;c.reviewed=true;saveCook();renderCookingStep();}catch(e){alert(e.message);}}
  function combinedCancel(){combinedDraft=null;renderCookingStep();}
- function combinedComplete(i,j,waiting=false){const c=ensureCombined(),p=combinedPlan(),x=p.items.find(x=>x.i===i&&x.j===j);if(!x||x.status!==(waiting?"waiting":"open"))return;if(!waiting&&!p.available.some(y=>y.key===x.key))return;if(waiting&&!confirm("Have you checked the food and completed this recipe step?"))return;c.progress[x.key]={state:"done",...(waiting?{checkedAt:cookNow(),mode:x.mode}: {})};saveCook();renderCookingStep();}
- function combinedWait(i,j){const c=ensureCombined(),x=combinedPlan().available.find(x=>x.i===i&&x.j===j);if(!x?.handsOff)return;if(!confirm(x.autoPrepWait?"Have you started this preparation wait? Keep perishable foods refrigerated as appropriate and continue only when the ingredient is ready.":"Have you started this step, and is it safe to work on another dish while it cooks?"))return;const n=CO.minutes(c.settings[i][j].wait);if(!n)return;c.progress[x.key]={state:"waiting",until:cookNow()+n*60000};saveCook();renderCookingStep();}
+ function combinedComplete(i,j,waiting=false){const c=ensureCombined(),p=combinedPlan(),x=p.items.find(x=>x.i===i&&x.j===j);if(!x||x.status!==(waiting?"waiting":"open"))return;if(!waiting&&!p.available.some(y=>y.key===x.key))return;if(waiting&&!confirm("Have you checked the food and completed this recipe step?"))return;c.progress[x.key]={state:"done",checkedAt:cookNow(),...(waiting?{mode:x.mode,startedAt:c.progress[x.key]?.startedAt}: {})};saveCook();renderCookingStep();}
+ function combinedWait(i,j){const c=ensureCombined(),x=combinedPlan().available.find(x=>x.i===i&&x.j===j);if(!x?.handsOff)return;if(!confirm(x.autoPrepWait?"Have you started this preparation wait? Keep perishable foods refrigerated as appropriate and continue only when the ingredient is ready.":"Have you started this step, and is it safe to work on another dish while it cooks?"))return;const n=CO.minutes(c.settings[i][j].wait);if(!n)return;const startedAt=cookNow();c.progress[x.key]={state:"waiting",startedAt,until:startedAt+n*60000};saveCook();renderCookingStep();}
  function combinedMore(i,j,mins=5){const c=ensureCombined(),x=c.progress[i+":"+j];if(x?.state==="waiting"){x.until=Math.max(cookNow(),x.until)+(mins===2?2:5)*60000;saveCook();renderCookingStep();}}
  function combinedUndo(i,j){const c=ensureCombined(),key=i+":"+j;if(!c.progress[key]||cookSession.dishes[i].done)return;if(Object.keys(c.progress).some(k=>k.startsWith(i+":")&&Number(k.split(":")[1])>j)&&!confirm("Undo this and all later completed or waiting steps for this dish?"))return;for(const k of Object.keys(c.progress))if(k.startsWith(i+":")&&Number(k.split(":")[1])>=j)delete c.progress[k];saveCook();renderCookingStep();}
  function combinedTick(){if(!cookSession?.combined)return;updateLiveCombined();for(const [key,p] of Object.entries(cookSession.combined.progress)){if(p.state!=="waiting")continue;const el=$("#combinedCount-"+key.replace(":","-"));if(el)el.textContent=p.mode==="monitored"?monitorLabel(p):p.until<=cookNow()?"Check now":cookCountdown(p.until-cookNow())+" until check";}}
@@ -822,7 +860,7 @@ function holdingSummary(p){const c=cookSession,lines=c.dishes.flatMap((d,i)=>{if
  async function gCopy(){const t=$("#gShareText");try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(t.value);$("#gShareStatus").textContent="List copied.";}else{t.focus();t.select();$("#gShareStatus").textContent="Select and copy the list.";}}catch(e){t.focus();t.select();$("#gShareStatus").textContent="Copy the selected text manually.";}}
  async function gNativeShare(){if(!navigator.share){await gCopy();return;}try{await navigator.share({title:"Grocery List",text:$("#gShareText").value});}catch(e){if(e.name!=="AbortError")await gCopy();}}
  function render(){
-  $("#status").textContent="DEVELOPMENT • MEAL PLANNER • 0.7.17";
+  $("#status").textContent="DEVELOPMENT • MEAL PLANNER • 0.7.18";
   $("#screen").innerHTML=(page==="home"?home():page==="cloud"?cloudScreen():page==="cook"?cookingScreen():page==="kitchen"?kitchenScreen():page==="plan"?plan():page==="grocery"?groceryScreen():page==="readiness"?readinessScreen():page==="shopping"?shoppingScreen():page==="gItem"?gItem():page==="gPartial"?gPartialScreen():page==="settings"?settingsScreen():page==="alwaysHome"?alwaysHomeScreen():page==="stores"?storesScreen():page==="assignStore"?assignStoreScreen():page==="storeEdit"?storeEditScreen():page==="departments"?departmentScreen():page==="deptEdit"?deptEditScreen():page==="gDepartment"?gDepartmentScreen():page==="purchasePrefs"?purchasePrefsScreen():page==="gPurchase"?gPurchaseScreen():page==="gShare"?gShareScreen():page==="help"?helpScreen():page==="review"?reviewScreen():page==="suggestion"?chooseScreen():page==="picker"?pickScreen():page==="mealView"?mealView():page==="mealFavorites"?favoriteMealsScreen():page==="list"?list():page==="recipeImport"?recipeImportScreen():page==="detail"?detail():editor())+(["home","plan","list","grocery"].includes(page)?nav():"")+(page!=="home"&&page!=="cloud"?`<p id="cloudGlobalStatus" class="meta" style="text-align:center">${E(cloudAutoStatus)}</p>`:"");
   if(page==="grocery"&&$("#gRangeForm"))$("#gRangeForm").onsubmit=e=>{e.preventDefault();try{gRange($("#gStart").value,$("#gEnd").value);}catch(err){$("#gRangeError").textContent=err.message;}};
   if(page==="gItem")$("#gItemForm").onsubmit=gItemSave;
