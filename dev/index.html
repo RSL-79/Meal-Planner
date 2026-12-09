@@ -81,12 +81,43 @@ function anyListCore(C){
  return {parse,category};
 }
 function websiteRecipeCore(C){
+ function enrichDirections(items,steps){
+ const esc=x=>x.replace(/[.*+?^$()|[\]\\]/g,"\\function websiteRecipeCore(C){");
+ const pattern=n=>new RegExp("\\b"+esc(n)+"(?![\\w-])","gi");
+ const amount=i=>[C.amount(i.quantity),i.unit==="each"?"":i.unit==="cup"&&i.quantity>1?"cups":i.unit,i.name].filter(Boolean).join(" ");
+ const eligible=i=>i.quantity!=null&&i.quantity>0&&!/divided|reserved|to taste|plus|extra|for frying|review original/i.test(i.notes||"");
+ const serving=s=>/^\s*(?:serve|serving suggestion|garnish|top with)\b/i.test(s);
+ const hits=items.map(i=>steps.map((s,j)=>!serving(s)&&pattern(i.name).test(s)?j:-1).filter(j=>j>=0));
+ const dry=items.map((i,k)=>({i,k})).filter(({i,k})=>eligible(i)&&!hits[k].length&&/^(?:(?:whole[- ]wheat|all[- ]purpose|white|bread|cake|self[- ]rising|gluten[- ]free)\s+)?flour$|^(?:baking powder|baking soda|salt)$/i.test(i.name));
+ const group=steps.map((s,j)=>/\b(?:whisk|mix|combine|stir|sift)\s+(?:together\s+)?(?:the\s+)?dry ingredients\b/i.test(s)?j:-1).filter(j=>j>=0);
+ let changed=0;
+ const output=steps.map((step,j)=>{
+ let out=step;
+ if(group.length===1&&group[0]===j&&dry.length>=2&&dry.some(x=>/flour$/i.test(x.i.name))&&items.every((i,k)=>hits[k].length||dry.some(x=>x.k===k)||i.quantity==null)){
+ out=out.replace(/\b(?:the\s+)?dry ingredients\b/i,"the dry ingredients ("+dry.map(x=>amount(x.i)).join(", ")+")");changed++;
+ }
+ if(serving(step)||/\b(?:half|remaining|reserved|divided|portion|some|a little|to taste|as needed)\b/i.test(step))return out;
+ for(const [k,i] of items.entries()){
+ if(!eligible(i)||hits[k].length!==1||hits[k][0]!==j||items.filter(x=>x.name.toLowerCase()===i.name.toLowerCase()).length!==1)continue;
+ const matches=[...step.matchAll(pattern(i.name))];if(matches.length!==1)continue;
+ const m=matches[0],before=step.slice(0,m.index);
+ if(/\b(?:\d[\d\s/.]*|[¼½¾⅓⅔⅛⅜⅝⅞]|one|two|three|half)(?:\s+(?:cups?|tbsp\.?|tsp\.?|tablespoons?|teaspoons?|ounces?|oz|pounds?|lb|grams?|g|cloves?|slices?|cans?|packages?))?(?:\s+of)?(?:\s+(?:melted|softened|chopped|mashed|ground|fresh|unsalted|beaten))?\s*$/i.test(before))continue;
+ if(!/\b(?:add|pour|fold|mix|stir|whisk|combine|beat|blend|sprinkle|place|put|toss)\b/i.test(before))continue;
+ if(new RegExp("\\b"+esc(i.name)+"\\s+(?:mixture|batter|dough|sauce)\\b","i").test(step))continue;
+ const re=new RegExp("\\b(?:(mashed|melted|chopped|beaten|softened)\\s+)?"+esc(i.name)+"(?![\\w-])","gi");
+ out=out.replace(re,(full,prep)=>amount(i)+(prep?" ("+prep+")":""));changed++;
+ }
+ return out;
+ });
+ return {steps:output,changed,review:items.filter(i=>i.quantity!=null&&!output.some(s=>new RegExp("\\b"+esc(C.amount(i.quantity))+"\\s+(?:\\w+\\.?\\s+)?"+esc(i.name)+"\\b","i").test(s))).map(i=>i.name)};
+ }
+
  function plain(v){return String(v??"").replace(/<\s*br\s*\/?\s*>|<\/(?:p|div|li)\s*>/gi," ").replace(/<[^>]*>/g,"").replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp|frac12|frac14|frac34|ndash|mdash|rsquo|lsquo|ldquo|rdquo|deg|times|hellip);/gi,(m,k)=>{const key=k.toLowerCase(),entities={amp:"&",lt:"<",gt:">",quot:'"',apos:"'",nbsp:" ",frac12:"½",frac14:"¼",frac34:"¾",ndash:"–",mdash:"—",rsquo:"’",lsquo:"‘",ldquo:"“",rdquo:"”",deg:"°",times:"×",hellip:"…"};if(key[0]==="#"){const n=key[1]==="x"?parseInt(key.slice(2),16):Number(key.slice(1));return Number.isInteger(n)&&n>0&&n<=0x10ffff?String.fromCodePoint(n):m;}return entities[key]??m;}).replace(/\s+/g," ").trim();}
  const unitMap={cups:"cup",cup:"cup",c:"cup",tablespoons:"tbsp",tablespoon:"tbsp",tbsp:"tbsp",tbs:"tbsp",teaspoons:"tsp",teaspoon:"tsp",tsp:"tsp",ounces:"oz",ounce:"oz",oz:"oz",pounds:"lb",pound:"lb",lbs:"lb",lb:"lb",grams:"g",gram:"g",g:"g",kilograms:"kg",kilogram:"kg",kg:"kg",milliliters:"ml",milliliter:"ml",ml:"ml",liters:"l",liter:"l",l:"l",cloves:"clove",clove:"clove",slices:"slice",slice:"slice",cans:"can",can:"can",packages:"package",package:"package",pinches:"pinch",pinch:"pinch",each:"each"};
  function ingredient(v){const raw=plain(v),norm=raw.replace(/[¼½¾⅓⅔⅛⅜⅝⅞]/g,x=>" "+({"¼":"1/4","½":"1/2","¾":"3/4","⅓":"1/3","⅔":"2/3","⅛":"1/8","⅜":"3/8","⅝":"5/8","⅞":"7/8"}[x])).replace(/\s+/g," ").trim();let name=raw,quantity=null,unit="",notes="",review=false;
  const m=norm.match(/^((?:\d+\s+)?\d+\/\d+|\d+(?:\.\d+)?|\.\d+)\s+(.+)$/);
  if(m){let rest=m[2].trim();try{if(/^(?:[-–—]|to\b|\d|\(|about\b|approximately\b)/i.test(rest))throw Error("ambiguous amount");quantity=C.quantity(m[1]);const u=rest.match(/^([a-z]+)\.?\s+(.+)$/i);if(u&&Object.hasOwn(unitMap,u[1].toLowerCase())){unit=unitMap[u[1].toLowerCase()];rest=u[2].replace(/^of\s+/i,"");}else if(/^(?:sticks?|bunch(?:es)?|heads?|sprigs?|handfuls?|dashes?|quarts?|pints?|gallons?|jars?|bottles?|boxes?|bags?|cartons?|pieces?|inches?|fluid ounces?)\b/i.test(rest))throw Error("unsupported unit");else unit="each";
- const parts=rest.split(/,\s*/);name=parts.shift().trim();notes=parts.join(", ");if(!name||name.length>160||notes.length>240)throw Error("review");}catch{review=true;name=raw;quantity=null;unit="";notes="Review original amount: "+raw;}}
+ const cut=rest.search(/\s*\(|,\s*/);name=(cut<0?rest:rest.slice(0,cut)).trim();notes=cut<0?"":rest.slice(cut).trim().replace(/^,\s*/,"").replace(/^\(([\s\S]*)\)$/,"$1");if(!name||name.length>160||notes.length>240)throw Error("review");}catch{review=true;name=raw;quantity=null;unit="";notes="Review original amount: "+raw;}}
  else if(/^[\d.¼½¾⅓⅔⅛⅜⅝⅞]|^(?:about|approximately|a pinch|a dash|one|two|three|half)\b/i.test(raw)){review=true;notes="Review original amount: "+raw;}
  if(name.length>160){review=true;notes="Original: "+raw;name=name.slice(0,160);}
  return {item:{name,quantity,unit,category:anyListCore(C).category(name),notes:notes.slice(0,240)},review};}
@@ -94,9 +125,10 @@ function websiteRecipeCore(C){
  function servings(v){for(const x of [v].flat()){const m=plain(x).match(/^(?:(?:serves|makes|yield:)\s*)?(\d+)(?:\s*(?:servings?|people|portions?))?$/i);if(m&&+m[1]>=1&&+m[1]<=100)return +m[1];}return "";}
  function convert(raw){const name=plain(raw.name),ingredients=raw.ingredients.map(ingredient),steps=raw.instructions.map(plain).filter(Boolean),cat=raw.category.map(plain).filter(Boolean).join(", "),hint=(name+" "+cat).toLowerCase(),meal=/\b(snacks?|chex mix|trail mix|popcorn)\b/i.test(hint)?"Snack":/\b(breakfast|brunch|pancakes?|waffles?|omelet|french toast)\b/.test(hint)?"Breakfast":/\blunch\b/.test(hint)?"Lunch":"Dinner",role=meal==="Snack"?"Snack":/\b(sauce|dressing|dip|condiment)\b/.test(cat.toLowerCase())?"Sauce":/\b(side dish|side)\b/.test(cat.toLowerCase())?"Side Dish":/\bdessert\b/.test(hint)?"Dessert":/\bbread\b/.test(cat.toLowerCase())?"Bread":"Complete Meal";if(!name||!ingredients.length||!steps.length||ingredients.length>100||steps.length>100)throw Error("Recipe data was incomplete.");
  const prepMinutes=duration(raw.prepTime),cookMinutes=duration(raw.cookTime),n=servings(raw.yield),total=duration(raw.totalTime);
- const notes=[raw.yield?.length?"Original yield: "+raw.yield.map(plain).join(" / "):"",total!==""?"Original total time: "+total+" min (may include waiting/resting)":"", "Imported from the website. Verify amounts, timing and directions against the original."].filter(Boolean).join("\n");
- return {name,sourceUrl:raw.source,mealTypes:[meal],category:cat.slice(0,80)||"Other",dishType:role,servings:n,prepMinutes,cookMinutes,favorite:false,quick:false,leftovers:false,tags:[],ingredients:ingredients.map(x=>x.item),steps,notes,importReview:ingredients.filter(x=>x.review).length,websiteImport:true};}
- return {convert,ingredient,duration,servings,plain};
+ const enriched=enrichDirections(ingredients.map(x=>x.item),steps);
+ const notes=[raw.yield?.length?"Original yield: "+raw.yield.map(plain).join(" / "):"",total!==""?"Original total time: "+total+" min (may include waiting/resting)":"", "Imported from the website. Verify amounts, timing and directions against the original.", enriched.changed?"Suggested ingredient amounts added to directions; review before saving.":"", enriched.review.length?"Check direction quantities for: "+enriched.review.join(", "):""].filter(Boolean).join("\n");
+ return {name,sourceUrl:raw.source,mealTypes:[meal],category:cat.slice(0,80)||"Other",dishType:role,servings:n,prepMinutes,cookMinutes,favorite:false,quick:false,leftovers:false,tags:[],ingredients:ingredients.map(x=>x.item),steps:enriched.steps,notes,importReview:ingredients.filter(x=>x.review).length+enriched.review.length,websiteImport:true};}
+ return {convert,ingredient,duration,servings,plain,enrichDirections};
 }
 function pdfRecipeCore(C){
  const W=websiteRecipeCore(C),trim=v=>String(v??"").replace(/\s+/g," ").trim();
