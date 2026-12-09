@@ -200,8 +200,8 @@ function servingTools(C){
   let adjusted=0;const matches=new Map(),rounds=new Map();
   function formatSteps(track){return r.steps.map(step=>{
    if(!names.length)return step;
-   const pattern=new RegExp("(^|[^\\w./-])("+qs+")\\s+((?:"+unitPatterns.map(x=>esc(x.v)).join("|")+")\\s+(?:of\\s+)?)?("+[...new Set(names.map(x=>x.n))].map(n=>esc(n).replace(/ /g,"\\s+")).join("|")+")(?![\\w-])","gi");
-   return step.replace(pattern,(match,prefix,q,unitText,name,offset,full)=>{
+   const pattern=new RegExp("(^|[^\\w./-])("+qs+")\\s+((?:"+unitPatterns.map(x=>esc(x.v)).join("|")+")\\s+(?:of\\s+)?)?((?:(?:melted|softened|chopped|finely chopped|diced|minced|sliced|mashed|beaten|lightly beaten|sifted|grated|shredded|room-temperature|unsalted|salted)\\s+){0,3})("+[...new Set(names.map(x=>x.n))].map(n=>esc(n).replace(/ /g,"\\s+")).join("|")+")(?![\\w-])","gi");
+   return step.replace(pattern,(match,prefix,q,unitText,prepText,name,offset,full)=>{
     const preceding=full.slice(0,offset)+prefix;
     if(/\d\s*(?:[-–—/]|to)\s*$/i.test(preceding))return match;
     const following=full.slice(offset+match.length);
@@ -217,7 +217,7 @@ function servingTools(C){
     let u=rawUnit?(unitPlural[actual]?(n>1?unitPlural[actual]:actual):rawUnit):"";
     if(unitText&&/\bof\s*$/i.test(unitText))u+=" of";
     adjusted++;
-    return prefix+[C.amount(n),u,displayedName].filter(Boolean).join(" ");
+    return prefix+[C.amount(n),u,prepText.trim(),displayedName].filter(Boolean).join(" ");
    });
   });}
   let steps=formatSteps(true);
@@ -950,7 +950,7 @@ function holdingSummary(p){const c=cookSession,lines=c.dishes.flatMap((d,i)=>{if
  async function gCopy(){const t=$("#gShareText");try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(t.value);$("#gShareStatus").textContent="List copied.";}else{t.focus();t.select();$("#gShareStatus").textContent="Select and copy the list.";}}catch(e){t.focus();t.select();$("#gShareStatus").textContent="Copy the selected text manually.";}}
  async function gNativeShare(){if(!navigator.share){await gCopy();return;}try{await navigator.share({title:"Grocery List",text:$("#gShareText").value});}catch(e){if(e.name!=="AbortError")await gCopy();}}
  function render(){
-  $("#status").textContent="DEVELOPMENT • MEAL PLANNER • 0.7.25";
+  $("#status").textContent="DEVELOPMENT • MEAL PLANNER • 0.7.26";
   $("#screen").innerHTML=(page==="home"?home():page==="cloud"?cloudScreen():page==="cook"?cookingScreen():page==="kitchen"?kitchenScreen():page==="plan"?plan():page==="grocery"?groceryScreen():page==="readiness"?readinessScreen():page==="shopping"?shoppingScreen():page==="gItem"?gItem():page==="gPartial"?gPartialScreen():page==="settings"?settingsScreen():page==="alwaysHome"?alwaysHomeScreen():page==="stores"?storesScreen():page==="assignStore"?assignStoreScreen():page==="storeEdit"?storeEditScreen():page==="departments"?departmentScreen():page==="deptEdit"?deptEditScreen():page==="gDepartment"?gDepartmentScreen():page==="purchasePrefs"?purchasePrefsScreen():page==="gPurchase"?gPurchaseScreen():page==="gShare"?gShareScreen():page==="help"?helpScreen():page==="review"?reviewScreen():page==="suggestion"?chooseScreen():page==="picker"?pickScreen():page==="mealView"?mealView():page==="mealFavorites"?favoriteMealsScreen():page==="list"?list():page==="recipeImport"?recipeImportScreen():page==="detail"?detail():editor())+(["home","plan","list","grocery"].includes(page)?nav():"")+(page!=="home"&&page!=="cloud"?`<p id="cloudGlobalStatus" class="meta" style="text-align:center">${E(cloudAutoStatus)}</p>`:"");
   if(page==="grocery"&&$("#gRangeForm"))$("#gRangeForm").onsubmit=e=>{e.preventDefault();try{gRange($("#gStart").value,$("#gEnd").value);}catch(err){$("#gRangeError").textContent=err.message;}};
   if(page==="gItem")$("#gItemForm").onsubmit=gItemSave;
