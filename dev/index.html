@@ -93,6 +93,7 @@ function websiteRecipeCore(C){
  let changed=0;
  const output=steps.map((step,j)=>{
  let out=step;
+ if(/(?:^|\s)[%?]\s*(?:cups?|tbsp|tsp|tablespoons?|teaspoons?|oz|lbs?|grams?)\b/i.test(step)||/\b(?:per|for each)\s+(?:taco|serving|portion|person|piece|sandwich|pancake)\b/i.test(step))return step;
  if(group.length===1&&group[0]===j&&dry.length>=2&&dry.some(x=>/flour$/i.test(x.i.name))&&items.every((i,k)=>hits[k].length||dry.some(x=>x.k===k)||i.quantity==null)){
  out=out.replace(/\b(?:the\s+)?dry ingredients\b/i,"the dry ingredients ("+dry.map(x=>amount(x.i)).join(", ")+")");changed++;
  }
@@ -1010,7 +1011,7 @@ function holdingSummary(p){const c=cookSession,lines=c.dishes.flatMap((d,i)=>{if
  async function gCopy(){const t=$("#gShareText");try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(t.value);$("#gShareStatus").textContent="List copied.";}else{t.focus();t.select();$("#gShareStatus").textContent="Select and copy the list.";}}catch(e){t.focus();t.select();$("#gShareStatus").textContent="Copy the selected text manually.";}}
  async function gNativeShare(){if(!navigator.share){await gCopy();return;}try{await navigator.share({title:"Grocery List",text:$("#gShareText").value});}catch(e){if(e.name!=="AbortError")await gCopy();}}
  function render(){
-  $("#status").textContent="DEVELOPMENT • MEAL PLANNER • 0.7.29";
+  $("#status").textContent="DEVELOPMENT • MEAL PLANNER • 0.7.30";
   $("#screen").innerHTML=(page==="home"?home():page==="cloud"?cloudScreen():page==="cook"?cookingScreen():page==="kitchen"?kitchenScreen():page==="plan"?plan():page==="grocery"?groceryScreen():page==="readiness"?readinessScreen():page==="shopping"?shoppingScreen():page==="gItem"?gItem():page==="gPartial"?gPartialScreen():page==="settings"?settingsScreen():page==="alwaysHome"?alwaysHomeScreen():page==="stores"?storesScreen():page==="assignStore"?assignStoreScreen():page==="storeEdit"?storeEditScreen():page==="departments"?departmentScreen():page==="deptEdit"?deptEditScreen():page==="gDepartment"?gDepartmentScreen():page==="purchasePrefs"?purchasePrefsScreen():page==="gPurchase"?gPurchaseScreen():page==="gShare"?gShareScreen():page==="help"?helpScreen():page==="review"?reviewScreen():page==="suggestion"?chooseScreen():page==="picker"?pickScreen():page==="mealView"?mealView():page==="mealFavorites"?favoriteMealsScreen():page==="list"?list():page==="recipeImport"?recipeImportScreen():page==="detail"?detail():editor())+(["home","plan","list","grocery"].includes(page)?nav():"")+(page!=="home"&&page!=="cloud"?`<p id="cloudGlobalStatus" class="meta" style="text-align:center">${E(cloudAutoStatus)}</p>`:"");
   if(page==="grocery"&&$("#gRangeForm"))$("#gRangeForm").onsubmit=e=>{e.preventDefault();try{gRange($("#gStart").value,$("#gEnd").value);}catch(err){$("#gRangeError").textContent=err.message;}};
   if(page==="gItem")$("#gItemForm").onsubmit=gItemSave;
